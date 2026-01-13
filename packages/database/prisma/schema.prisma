@@ -1,0 +1,434 @@
+// Prisma Schema for Kiosk Hotel Management System
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================
+// Hotel & Property Management
+// ============================================
+
+model Hotel {
+  id              String   @id @default(cuid())
+  name            String
+  address         String
+  city            String
+  country         String
+  phone           String
+  email           String
+  website         String?
+  checkInTime     String   @default("14:00")
+  checkOutTime    String   @default("11:00")
+  currency        String   @default("USD")
+  timezone        String   @default("UTC")
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  rooms           Room[]
+  reservations    Reservation[]
+  otaChannels     OTAChannel[]
+  posTransactions POSTransaction[]
+  staff           Staff[]
+
+  @@map("hotels")
+}
+
+// ============================================
+// Room Management
+// ============================================
+
+enum RoomStatus {
+  AVAILABLE
+  OCCUPIED
+  CLEANING
+  MAINTENANCE
+  OUT_OF_ORDER
+}
+
+model RoomType {
+  id          String   @id @default(cuid())
+  name        String
+  description String?
+  capacity    Int      @default(2)
+  basePrice   Decimal  @db.Decimal(10, 2)
+  amenities   String[] // Array of amenities
+  images      String[] // Array of image URLs
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  rooms       Room[]
+  rates       Rate[]
+
+  @@map("room_types")
+}
+
+model Room {
+  id             String     @id @default(cuid())
+  roomNumber     String     @unique
+  floor          Int
+  status         RoomStatus @default(AVAILABLE)
+  hotelId        String
+  roomTypeId     String
+  smartLockId    String?    @unique
+  lastCleanedAt  DateTime?
+  createdAt      DateTime   @default(now())
+  updatedAt      DateTime   @updatedAt
+
+  hotel          Hotel      @relation(fields: [hotelId], references: [id], onDelete: Cascade)
+  roomType       RoomType   @relation(fields: [roomTypeId], references: [id])
+  reservations   Reservation[]
+  maintenanceLogs MaintenanceLog[]
+
+  @@map("rooms")
+}
+
+model MaintenanceLog {
+  id          String   @id @default(cuid())
+  roomId      String
+  issue       String
+  description String?
+  reportedBy  String
+  resolvedBy  String?
+  reportedAt  DateTime @default(now())
+  resolvedAt  DateTime?
+  status      String   @default("PENDING") // PENDING, IN_PROGRESS, RESOLVED
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  room        Room     @relation(fields: [roomId], references: [id], onDelete: Cascade)
+
+  @@map("maintenance_logs")
+}
+
+// ============================================
+// Guest Management
+// ============================================
+
+model Guest {
+  id            String   @id @default(cuid())
+  firstName     String
+  lastName      String
+  email         String   @unique
+  phone         String
+  country       String?
+  address       String?
+  city          String?
+  postalCode    String?
+  dateOfBirth   DateTime?
+  passportNumber String?
+  idNumber      String?
+  vipStatus     Boolean  @default(false)
+  preferences   Json?    // Store guest preferences as JSON
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  reservations  Reservation[]
+
+  @@map("guests")
+}
+
+// ============================================
+// Reservation Management
+// ============================================
+
+enum ReservationStatus {
+  PENDING
+  CONFIRMED
+  CHECKED_IN
+  CHECKED_OUT
+  CANCELLED
+  NO_SHOW
+}
+
+enum ReservationSource {
+  DIRECT
+  BOOKING_COM
+  AGODA
+  EXPEDIA
+  AIRBNB
+  TRIP_COM
+  PHONE
+  WALK_IN
+  OTHER
+}
+
+model Reservation {
+  id                String            @id @default(cuid())
+  confirmationCode  String            @unique
+  hotelId           String
+  roomId            String
+  guestId           String
+  source            ReservationSource @default(DIRECT)
+  status            ReservationStatus @default(PENDING)
+  checkInDate       DateTime
+  checkOutDate      DateTime
+  adults            Int               @default(1)
+  children          Int               @default(0)
+  totalAmount       Decimal           @db.Decimal(10, 2)
+  paidAmount        Decimal           @default(0) @db.Decimal(10, 2)
+  currency          String            @default("USD")
+  specialRequests   String?
+  otaReservationId  String?           // External OTA booking ID
+  checkInTime       DateTime?
+  checkOutTime      DateTime?
+  accessCode        String?           // Smart lock access code
+  notes             String?
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+
+  hotel             Hotel             @relation(fields: [hotelId], references: [id])
+  room              Room              @relation(fields: [roomId], references: [id])
+  guest             Guest             @relation(fields: [guestId], references: [id])
+  payments          Payment[]
+  posCharges        POSTransaction[]
+
+  @@index([checkInDate, checkOutDate])
+  @@index([status])
+  @@map("reservations")
+}
+
+// ============================================
+// Payment Management
+// ============================================
+
+enum PaymentStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+  REFUNDED
+  PARTIALLY_REFUNDED
+}
+
+enum PaymentMethod {
+  CREDIT_CARD
+  DEBIT_CARD
+  CASH
+  BANK_TRANSFER
+  DIGITAL_WALLET
+  OTHER
+}
+
+model Payment {
+  id              String        @id @default(cuid())
+  reservationId   String
+  amount          Decimal       @db.Decimal(10, 2)
+  currency        String        @default("USD")
+  method          PaymentMethod
+  status          PaymentStatus @default(PENDING)
+  stripePaymentId String?       @unique
+  transactionId   String?
+  paidAt          DateTime?
+  refundedAt      DateTime?
+  refundAmount    Decimal?      @db.Decimal(10, 2)
+  metadata        Json?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  reservation     Reservation   @relation(fields: [reservationId], references: [id], onDelete: Cascade)
+
+  @@map("payments")
+}
+
+// ============================================
+// Rate Management
+// ============================================
+
+model Rate {
+  id          String   @id @default(cuid())
+  roomTypeId  String
+  name        String   // e.g., "Standard Rate", "Weekend Rate", "Holiday Rate"
+  price       Decimal  @db.Decimal(10, 2)
+  startDate   DateTime
+  endDate     DateTime
+  minStay     Int      @default(1)
+  maxStay     Int?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  roomType    RoomType @relation(fields: [roomTypeId], references: [id], onDelete: Cascade)
+
+  @@map("rates")
+}
+
+// ============================================
+// OTA Channel Management
+// ============================================
+
+enum OTAProvider {
+  BOOKING_COM
+  AGODA
+  EXPEDIA
+  AIRBNB
+  TRIP_COM
+}
+
+enum ChannelStatus {
+  CONNECTED
+  DISCONNECTED
+  ERROR
+  SYNCING
+}
+
+model OTAChannel {
+  id          String        @id @default(cuid())
+  hotelId     String
+  provider    OTAProvider
+  status      ChannelStatus @default(DISCONNECTED)
+  apiKey      String?       @db.Text
+  apiSecret   String?       @db.Text
+  hotelCode   String?       // Hotel ID on the OTA platform
+  credentials Json?         // Additional credentials stored securely
+  lastSyncAt  DateTime?
+  syncError   String?
+  isActive    Boolean       @default(true)
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  hotel       Hotel         @relation(fields: [hotelId], references: [id], onDelete: Cascade)
+  syncLogs    OTASyncLog[]
+
+  @@unique([hotelId, provider])
+  @@map("ota_channels")
+}
+
+model OTASyncLog {
+  id          String   @id @default(cuid())
+  channelId   String
+  syncType    String   // INVENTORY, RATES, RESERVATIONS
+  status      String   // SUCCESS, FAILED, PARTIAL
+  message     String?
+  recordCount Int?
+  createdAt   DateTime @default(now())
+
+  channel     OTAChannel @relation(fields: [channelId], references: [id], onDelete: Cascade)
+
+  @@map("ota_sync_logs")
+}
+
+// ============================================
+// POS (Point of Sale) Management
+// ============================================
+
+enum TransactionType {
+  SALE
+  REFUND
+  VOID
+}
+
+model POSTransaction {
+  id              String          @id @default(cuid())
+  hotelId         String
+  reservationId   String?
+  type            TransactionType @default(SALE)
+  totalAmount     Decimal         @db.Decimal(10, 2)
+  taxAmount       Decimal         @default(0) @db.Decimal(10, 2)
+  discountAmount  Decimal         @default(0) @db.Decimal(10, 2)
+  paymentMethod   PaymentMethod
+  processedBy     String          // Staff member ID
+  notes           String?
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  hotel           Hotel           @relation(fields: [hotelId], references: [id])
+  reservation     Reservation?    @relation(fields: [reservationId], references: [id])
+  items           POSItem[]
+  settlement      Settlement?     @relation(fields: [settlementId], references: [id])
+  settlementId    String?
+
+  @@map("pos_transactions")
+}
+
+model POSItem {
+  id            String         @id @default(cuid())
+  transactionId String
+  name          String
+  quantity      Int            @default(1)
+  unitPrice     Decimal        @db.Decimal(10, 2)
+  totalPrice    Decimal        @db.Decimal(10, 2)
+  category      String?        // Food, Beverage, Service, etc.
+  createdAt     DateTime       @default(now())
+
+  transaction   POSTransaction @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+
+  @@map("pos_items")
+}
+
+model Settlement {
+  id              String           @id @default(cuid())
+  shiftDate       DateTime
+  openedBy        String
+  closedBy        String?
+  openedAt        DateTime         @default(now())
+  closedAt        DateTime?
+  totalCash       Decimal          @default(0) @db.Decimal(10, 2)
+  totalCard       Decimal          @default(0) @db.Decimal(10, 2)
+  totalOther      Decimal          @default(0) @db.Decimal(10, 2)
+  expectedTotal   Decimal          @default(0) @db.Decimal(10, 2)
+  actualTotal     Decimal?         @db.Decimal(10, 2)
+  variance        Decimal?         @db.Decimal(10, 2)
+  notes           String?
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  transactions    POSTransaction[]
+
+  @@map("settlements")
+}
+
+// ============================================
+// Staff Management
+// ============================================
+
+enum StaffRole {
+  ADMIN
+  MANAGER
+  RECEPTIONIST
+  HOUSEKEEPING
+  MAINTENANCE
+}
+
+model Staff {
+  id          String     @id @default(cuid())
+  hotelId     String
+  email       String     @unique
+  password    String     // Hashed password
+  firstName   String
+  lastName    String
+  role        StaffRole
+  phone       String?
+  isActive    Boolean    @default(true)
+  lastLoginAt DateTime?
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  hotel       Hotel      @relation(fields: [hotelId], references: [id], onDelete: Cascade)
+
+  @@map("staff")
+}
+
+// ============================================
+// Audit Log
+// ============================================
+
+model AuditLog {
+  id          String   @id @default(cuid())
+  entityType  String   // Guest, Reservation, Room, etc.
+  entityId    String
+  action      String   // CREATE, UPDATE, DELETE
+  userId      String
+  changes     Json?    // Store old and new values
+  ipAddress   String?
+  userAgent   String?
+  createdAt   DateTime @default(now())
+
+  @@index([entityType, entityId])
+  @@index([userId])
+  @@map("audit_logs")
+}
